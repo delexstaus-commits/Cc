@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SRT Spoken Transformer</title>
+    <style>
+        :root { --primary: #00d2ff; --bg: #0f172a; --card: #1e293b; --text: #f8fafc; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); padding: 20px; }
+        .container { max-width: 900px; margin: auto; }
+        .upload-section { border: 2px dashed #334155; padding: 30px; text-align: center; border-radius: 15px; background: var(--card); margin-bottom: 20px; }
+        .chunk-box { background: var(--card); margin-top: 15px; padding: 15px; border-radius: 10px; border-left: 5px solid var(--primary); }
+        .controls { display: flex; gap: 10px; margin-top: 10px; }
+        textarea { width: 100%; height: 80px; background: #000; color: #00ffcc; border: 1px solid #334155; border-radius: 5px; padding: 10px; font-size: 13px; margin-top: 10px; }
+        button { cursor: pointer; border: none; border-radius: 5px; font-weight: bold; transition: 0.2s; padding: 8px 15px; }
+        .btn-copy { background: var(--primary); color: #000; }
+        .btn-paste { background: #10b981; color: #fff; }
+        .btn-done { background: #f59e0b; color: #000; width: 100%; padding: 20px; font-size: 18px; margin-top: 30px; }
+        pre { background: #111; padding: 10px; border-radius: 5px; font-size: 12px; color: #94a3b8; overflow-x: auto; }
+        input[type="file"] { display: none; }
+        .file-label { background: #334155; color: white; padding: 10px 20px; border-radius: 5px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>SRT Spoken Transformer Tool</h2>
+    
+    <div class="upload-section">
+        <label for="srtFile" class="file-label">Select SRT File</label>
+        <input type="file" id="srtFile" accept=".srt">
+        <p id="fileName" style="margin-top:10px;"></p>
+    </div>
+
+    <div id="outputArea"></div>
+    <button id="doneBtn" class="btn-done" style="display:none;" onclick="downloadSRT()">Done & Download Updated SRT</button>
+</div>
+
+<script>
+let srtData = []; // To store original timestamps and line numbers
+
+document.getElementById('srtFile').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    document.getElementById('fileName').innerText = file.name;
+    
+    const reader = new FileReader();
+    reader.onload = function(event) {
+        parseAndDisplay(event.target.result);
+    };
+    reader.readAsText(file);
+});
+
+function parseAndDisplay(content) {
+    const outputArea = document.getElementById('outputArea');
+    outputArea.innerHTML = '';
+    srtData = [];
+
+    // Split by blocks
+    const blocks = content.trim().split(/\n\s*\n/);
+    
+    let currentChunk = [];
+    let chunkCounter = 1;
+
+    blocks.forEach((block, index) => {
+        const lines = block.split('\n');
+        if(lines.length >= 3) {
+            const id = lines[0];
+            const time = lines[1];
+            const text = lines.slice(2).join(' ');
+            
+            const obj = { id, time, text, updatedText: text };
+            srtData.push(obj);
+            currentChunk.push(obj);
+
+            if (currentChunk.length === 10 || index === blocks.length - 1) {
+                renderChunkUI(currentChunk, chunkCounter++);
+                currentChunk = [];
+            }
+        }
+    });
+    document.getElementById('doneBtn').style.display = 'block';
+}
+
+function renderChunkUI(chunk, chunkIndex) {
+    // Gemini Prompt setup
+    const promptHeader = "මෙම උපසිරැසි පේළි 10 ස්වාභාවික සිංහල කටවහරට (Natural Spoken Sinhala) පරිවර්තනය කරන්න. ඉංග්‍රීසි තිබේ නම් සිංහලට හරවන්න. කිසිදු අමතර විස්තරයක් හෝ වචනයක් ලියන්න එපා, කෙලින්ම අංකය සහ වාක්‍යය පමණක් ලබා දෙන්න:\n\n";
+    
+    let copyContent = chunk.map(item => `${item.id}. ${item.text}`).join('\n');
+    let finalPrompt = promptHeader + copyContent;
+
+    const div = document.createElement('div');
+    div.className = 'chunk-box';
+    div.innerHTML = `
+        <div style="display:flex; justify-content:space-between;">
+            <strong>කොටස ${chunkIndex}</strong>
+            <div class="controls">
+                <button class="btn-copy" onclick="copyPrompt(this, \`${finalPrompt.replace(/`/g, '\\`').replace(/\${/g, '\\${')}\`)">Copy for Gemini</button>
+            </div>
+        </div>
+        <pre>${copyContent}</pre>
+        <textarea placeholder="Gemini දුන් සිංහල ටික මෙතනට Paste කරන්න..." oninput="updateChunkData(${chunkIndex}, this.value)"></textarea>
+    `;
+    document.getElementById('outputArea').appendChild(div);
+}
+
+function copyPrompt(btn, text) {
+    navigator.clipboard.writeText(text);
+    btn.innerText = "Copied!";
+    setTimeout(() => btn.innerText = "Copy for Gemini", 2000);
+}
+
+function updateChunkData(chunkIdx, val) {
+    // Extract lines from pasted content (e.g., "1. හලෝ මචං")
+    const lines = val.split('\n').filter(l => l.trim() !== '');
+    const startIdx = (chunkIdx - 1) * 10;
+    
+    lines.forEach((line, i) => {
+        const cleanText = line.replace(/^\d+[\.\)\s\-]+/, '').trim(); // Remove number prefix
+        if (srtData[startIdx + i]) {
+            srtData[startIdx + i].updatedText = cleanText;
+        }
+    });
+}
+
+function downloadSRT() {
+    let finalSrt = "";
+    srtData.forEach(item => {
+        finalSrt += `${item.id}\n${item.time}\n${item.updatedText}\n\n`;
+    });
+
+    const blob = new Blob([finalSrt], { type: 'text/srt' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = "Spoken_Updated_Subtitle.srt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+}
+</script>
+
+</body>
+</html>
